@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-relay
+  namespace: inventory
+data:
+  # Mount as /usr/local/etc/haproxy/haproxy.cfg in the two Kafka client Pods.
+  # Only forward TCP. The Java clients validate TLS against the original addresses.
+  haproxy.cfg: |
+    defaults
+      mode tcp
+      timeout connect 5s
+      timeout client 30m
+      timeout server 30m
+
+    resolvers cluster
+      parse-resolv-conf
+      hold valid 30s
+
+    listen kafka-broker
+      bind 127.0.0.1:9092
+      server broker host.docker.internal:9092 resolvers cluster resolve-prefer ipv4 init-addr libc,none
+
+    listen kafka-oauth
+      bind 127.0.0.1:8445
+      server auth auth-service.inventory.svc.cluster.local:8445 resolvers cluster resolve-prefer ipv4 init-addr libc,none

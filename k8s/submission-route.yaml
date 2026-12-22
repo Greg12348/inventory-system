@@ -1,0 +1,74 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: submission-route
+  namespace: inventory
+spec:
+  parentRefs:
+    - name: inventory-gateway
+      sectionName: http
+  rules:
+    - matches:
+        - method: GET
+          path:
+            type: Exact
+            value: '/api/adjustment-requests'
+        - method: POST
+          path:
+            type: Exact
+            value: '/api/adjustment-requests'
+        - method: GET
+          path:
+            type: RegularExpression
+            value: '/api/adjustment-requests/[0-9a-fA-F-]{36}'
+        - method: POST
+          path:
+            type: RegularExpression
+            value: '/api/adjustment-requests/[0-9a-fA-F-]{36}/cancel'
+        - method: GET
+          path:
+            type: Exact
+            value: '/api/notifications'
+        - method: GET
+          path:
+            type: Exact
+            value: '/api/notifications/unread-count'
+        - method: PATCH
+          path:
+            type: Exact
+            value: '/api/notifications/read-all'
+        - method: PATCH
+          path:
+            type: RegularExpression
+            value: '/api/notifications/[0-9a-fA-F-]{36}/read'
+      backendRefs:
+        - name: submission-service
+          port: 8081
+    - name: inventory-query
+      matches:
+        - method: GET
+          path:
+            type: RegularExpression
+            value: '/api/stores/[0-9]+/products/[0-9]+/inventory'
+      backendRefs:
+        - name: submission-service
+          port: 8081
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: submission-jwt
+  namespace: inventory
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: submission-route
+  jwt:
+    providers:
+      - name: submission-tokens
+        issuer: http://localhost:8085
+        audiences:
+          - submission-service
+        remoteJWKS:
+          uri: http://auth-service.inventory.svc.cluster.local:8085/oauth2/jwks

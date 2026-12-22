@@ -1,0 +1,546 @@
+﻿{
+    "info":  {
+                 "description":  "Development mock auth only. Start with dev profile. Run all requests in order. JWT payload assertions are not signature verification. Latest token is saved as collection variable accessToken.",
+                 "name":  "Inventory Mock Auth - Employee Login",
+                 "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+             },
+    "auth":  {
+                 "type":  "noauth"
+             },
+    "variable":  [
+                     {
+                         "key":  "baseUrl",
+                         "value":  "http://localhost:8085"
+                     },
+                     {
+                         "key":  "testPassword",
+                         "value":  "TestOnly123!"
+                     },
+                     {
+                         "key":  "expectedIssuer",
+                         "value":  "http://localhost:8085"
+                     },
+                     {
+                         "key":  "expectedAudience",
+                         "value":  "submission-service"
+                     },
+                     {
+                         "key":  "accessToken",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "tokenKid",
+                         "value":  ""
+                     }
+                 ],
+    "item":  [
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\r\n    \"password\":  \"{{testPassword}}\",\r\n    \"username\":  \"employee1001\"\r\n}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Login employee1001",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.variables.set(\"expectedIdentity\", \"{\\\"id\\\":1001,\\\"store\\\":1,\\\"role\\\":\\\"EMPLOYEE\\\"}\");"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "prerequest"
+                                   },
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Status is 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                   "const body = pm.response.json();",
+                                                                   "pm.test(\"Bearer token and 15-minute expiry\", () =\u003e {",
+                                                                   "    pm.expect(body.tokenType).to.eql(\"Bearer\");",
+                                                                   "    pm.expect(body.expiresIn).to.eql(900);",
+                                                                   "    pm.expect(body.accessToken).to.be.a(\"string\").and.not.empty;",
+                                                                   "});",
+                                                                   "const expected = JSON.parse(pm.variables.get(\"expectedIdentity\"));",
+                                                                   "pm.test(\"Employee ID matches account\", () =\u003e pm.expect(body.employeeId).to.eql(expected.id));",
+                                                                   "if (body.accessToken) {",
+                                                                   "    const parts = body.accessToken.split(\".\");",
+                                                                   "    pm.test(\"JWT has three parts\", () =\u003e pm.expect(parts).to.have.lengthOf(3));",
+                                                                   "    function decodePart(part) {",
+                                                                   "        let base64 = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                                                                   "        while (base64.length % 4) base64 += \"=\";",
+                                                                   "        return JSON.parse(atob(base64));",
+                                                                   "    }",
+                                                                   "    const header = decodePart(parts[0]);",
+                                                                   "    const claims = decodePart(parts[1]);",
+                                                                   "    pm.test(\"JWT identity, role, store and issuer\", () =\u003e {",
+                                                                   "        pm.expect(header.alg).to.eql(\"RS256\");",
+                                                                   "        pm.expect(header.kid).to.be.a(\"string\").and.not.empty;",
+                                                                   "        pm.expect(claims.sub).to.eql(String(expected.id));",
+                                                                   "        pm.expect(claims.roles).to.eql([expected.role]);",
+                                                                   "        pm.expect(claims.storeIds).to.eql([expected.store]);",
+                                                                   "        pm.expect(claims.iss).to.eql(pm.collectionVariables.get(\"expectedIssuer\"));",
+                                                                   "        pm.expect(claims.aud).to.include(pm.collectionVariables.get(\"expectedAudience\"));",
+                                                                   "        pm.expect(claims.exp - claims.iat).to.eql(body.expiresIn);",
+                                                                   "        pm.expect(claims.exp).to.be.above(Math.floor(Date.now() / 1000));",
+                                                                   "    });",
+                                                                   "    pm.collectionVariables.set(\"accessToken\", body.accessToken);",
+                                                                   "    pm.collectionVariables.set(\"tokenKid\", header.kid);",
+                                                                   "}",
+                                                                   "// Payload decoding checks claims only; it does not cryptographically verify the signature."
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\r\n    \"password\":  \"{{testPassword}}\",\r\n    \"username\":  \"employee1002\"\r\n}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Login employee1002",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.variables.set(\"expectedIdentity\", \"{\\\"id\\\":1002,\\\"store\\\":1,\\\"role\\\":\\\"EMPLOYEE\\\"}\");"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "prerequest"
+                                   },
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Status is 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                   "const body = pm.response.json();",
+                                                                   "pm.test(\"Bearer token and 15-minute expiry\", () =\u003e {",
+                                                                   "    pm.expect(body.tokenType).to.eql(\"Bearer\");",
+                                                                   "    pm.expect(body.expiresIn).to.eql(900);",
+                                                                   "    pm.expect(body.accessToken).to.be.a(\"string\").and.not.empty;",
+                                                                   "});",
+                                                                   "const expected = JSON.parse(pm.variables.get(\"expectedIdentity\"));",
+                                                                   "pm.test(\"Employee ID matches account\", () =\u003e pm.expect(body.employeeId).to.eql(expected.id));",
+                                                                   "if (body.accessToken) {",
+                                                                   "    const parts = body.accessToken.split(\".\");",
+                                                                   "    pm.test(\"JWT has three parts\", () =\u003e pm.expect(parts).to.have.lengthOf(3));",
+                                                                   "    function decodePart(part) {",
+                                                                   "        let base64 = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                                                                   "        while (base64.length % 4) base64 += \"=\";",
+                                                                   "        return JSON.parse(atob(base64));",
+                                                                   "    }",
+                                                                   "    const header = decodePart(parts[0]);",
+                                                                   "    const claims = decodePart(parts[1]);",
+                                                                   "    pm.test(\"JWT identity, role, store and issuer\", () =\u003e {",
+                                                                   "        pm.expect(header.alg).to.eql(\"RS256\");",
+                                                                   "        pm.expect(header.kid).to.be.a(\"string\").and.not.empty;",
+                                                                   "        pm.expect(claims.sub).to.eql(String(expected.id));",
+                                                                   "        pm.expect(claims.roles).to.eql([expected.role]);",
+                                                                   "        pm.expect(claims.storeIds).to.eql([expected.store]);",
+                                                                   "        pm.expect(claims.iss).to.eql(pm.collectionVariables.get(\"expectedIssuer\"));",
+                                                                   "        pm.expect(claims.aud).to.include(pm.collectionVariables.get(\"expectedAudience\"));",
+                                                                   "        pm.expect(claims.exp - claims.iat).to.eql(body.expiresIn);",
+                                                                   "        pm.expect(claims.exp).to.be.above(Math.floor(Date.now() / 1000));",
+                                                                   "    });",
+                                                                   "    pm.collectionVariables.set(\"accessToken\", body.accessToken);",
+                                                                   "    pm.collectionVariables.set(\"tokenKid\", header.kid);",
+                                                                   "}",
+                                                                   "// Payload decoding checks claims only; it does not cryptographically verify the signature."
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\r\n    \"password\":  \"{{testPassword}}\",\r\n    \"username\":  \"manager2001\"\r\n}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Login manager2001",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.variables.set(\"expectedIdentity\", \"{\\\"id\\\":2001,\\\"store\\\":1,\\\"role\\\":\\\"MANAGER\\\"}\");"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "prerequest"
+                                   },
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Status is 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                   "const body = pm.response.json();",
+                                                                   "pm.test(\"Bearer token and 15-minute expiry\", () =\u003e {",
+                                                                   "    pm.expect(body.tokenType).to.eql(\"Bearer\");",
+                                                                   "    pm.expect(body.expiresIn).to.eql(900);",
+                                                                   "    pm.expect(body.accessToken).to.be.a(\"string\").and.not.empty;",
+                                                                   "});",
+                                                                   "const expected = JSON.parse(pm.variables.get(\"expectedIdentity\"));",
+                                                                   "pm.test(\"Employee ID matches account\", () =\u003e pm.expect(body.employeeId).to.eql(expected.id));",
+                                                                   "if (body.accessToken) {",
+                                                                   "    const parts = body.accessToken.split(\".\");",
+                                                                   "    pm.test(\"JWT has three parts\", () =\u003e pm.expect(parts).to.have.lengthOf(3));",
+                                                                   "    function decodePart(part) {",
+                                                                   "        let base64 = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                                                                   "        while (base64.length % 4) base64 += \"=\";",
+                                                                   "        return JSON.parse(atob(base64));",
+                                                                   "    }",
+                                                                   "    const header = decodePart(parts[0]);",
+                                                                   "    const claims = decodePart(parts[1]);",
+                                                                   "    pm.test(\"JWT identity, role, store and issuer\", () =\u003e {",
+                                                                   "        pm.expect(header.alg).to.eql(\"RS256\");",
+                                                                   "        pm.expect(header.kid).to.be.a(\"string\").and.not.empty;",
+                                                                   "        pm.expect(claims.sub).to.eql(String(expected.id));",
+                                                                   "        pm.expect(claims.roles).to.eql([expected.role]);",
+                                                                   "        pm.expect(claims.storeIds).to.eql([expected.store]);",
+                                                                   "        pm.expect(claims.iss).to.eql(pm.collectionVariables.get(\"expectedIssuer\"));",
+                                                                   "        pm.expect(claims.aud).to.include(pm.collectionVariables.get(\"expectedAudience\"));",
+                                                                   "        pm.expect(claims.exp - claims.iat).to.eql(body.expiresIn);",
+                                                                   "        pm.expect(claims.exp).to.be.above(Math.floor(Date.now() / 1000));",
+                                                                   "    });",
+                                                                   "    pm.collectionVariables.set(\"accessToken\", body.accessToken);",
+                                                                   "    pm.collectionVariables.set(\"tokenKid\", header.kid);",
+                                                                   "}",
+                                                                   "// Payload decoding checks claims only; it does not cryptographically verify the signature."
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\r\n    \"password\":  \"{{testPassword}}\",\r\n    \"username\":  \"manager2002\"\r\n}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Login manager2002",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.variables.set(\"expectedIdentity\", \"{\\\"id\\\":2002,\\\"store\\\":2,\\\"role\\\":\\\"MANAGER\\\"}\");"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "prerequest"
+                                   },
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Status is 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                   "const body = pm.response.json();",
+                                                                   "pm.test(\"Bearer token and 15-minute expiry\", () =\u003e {",
+                                                                   "    pm.expect(body.tokenType).to.eql(\"Bearer\");",
+                                                                   "    pm.expect(body.expiresIn).to.eql(900);",
+                                                                   "    pm.expect(body.accessToken).to.be.a(\"string\").and.not.empty;",
+                                                                   "});",
+                                                                   "const expected = JSON.parse(pm.variables.get(\"expectedIdentity\"));",
+                                                                   "pm.test(\"Employee ID matches account\", () =\u003e pm.expect(body.employeeId).to.eql(expected.id));",
+                                                                   "if (body.accessToken) {",
+                                                                   "    const parts = body.accessToken.split(\".\");",
+                                                                   "    pm.test(\"JWT has three parts\", () =\u003e pm.expect(parts).to.have.lengthOf(3));",
+                                                                   "    function decodePart(part) {",
+                                                                   "        let base64 = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                                                                   "        while (base64.length % 4) base64 += \"=\";",
+                                                                   "        return JSON.parse(atob(base64));",
+                                                                   "    }",
+                                                                   "    const header = decodePart(parts[0]);",
+                                                                   "    const claims = decodePart(parts[1]);",
+                                                                   "    pm.test(\"JWT identity, role, store and issuer\", () =\u003e {",
+                                                                   "        pm.expect(header.alg).to.eql(\"RS256\");",
+                                                                   "        pm.expect(header.kid).to.be.a(\"string\").and.not.empty;",
+                                                                   "        pm.expect(claims.sub).to.eql(String(expected.id));",
+                                                                   "        pm.expect(claims.roles).to.eql([expected.role]);",
+                                                                   "        pm.expect(claims.storeIds).to.eql([expected.store]);",
+                                                                   "        pm.expect(claims.iss).to.eql(pm.collectionVariables.get(\"expectedIssuer\"));",
+                                                                   "        pm.expect(claims.aud).to.include(pm.collectionVariables.get(\"expectedAudience\"));",
+                                                                   "        pm.expect(claims.exp - claims.iat).to.eql(body.expiresIn);",
+                                                                   "        pm.expect(claims.exp).to.be.above(Math.floor(Date.now() / 1000));",
+                                                                   "    });",
+                                                                   "    pm.collectionVariables.set(\"accessToken\", body.accessToken);",
+                                                                   "    pm.collectionVariables.set(\"tokenKid\", header.kid);",
+                                                                   "}",
+                                                                   "// Payload decoding checks claims only; it does not cryptographically verify the signature."
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\"username\":\"employee1001\",\"password\":\"wrong\"}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Wrong password",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Expected HTTP status\", () =\u003e pm.response.to.have.status(401));",
+                                                                   "pm.test(\"Expected error code\", () =\u003e pm.expect(pm.response.json().code).to.eql(\"INVALID_CREDENTIALS\"));",
+                                                                   "pm.test(\"No access token returned\", () =\u003e pm.expect(pm.response.json()).not.to.have.property(\"accessToken\"));"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\"username\":\"missing\",\"password\":\"wrong\"}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Unknown account",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Expected HTTP status\", () =\u003e pm.response.to.have.status(401));",
+                                                                   "pm.test(\"Expected error code\", () =\u003e pm.expect(pm.response.json().code).to.eql(\"INVALID_CREDENTIALS\"));",
+                                                                   "pm.test(\"No access token returned\", () =\u003e pm.expect(pm.response.json()).not.to.have.property(\"accessToken\"));"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\"username\":\"employee1001\",\"password\":\"\"}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Blank password",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Expected HTTP status\", () =\u003e pm.response.to.have.status(400));",
+                                                                   "pm.test(\"Expected error code\", () =\u003e pm.expect(pm.response.json().code).to.eql(\"INVALID_INPUT\"));",
+                                                                   "pm.test(\"No access token returned\", () =\u003e pm.expect(pm.response.json()).not.to.have.property(\"accessToken\"));"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{\"password\":\"TestOnly123!\"}",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Missing username",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Expected HTTP status\", () =\u003e pm.response.to.have.status(400));",
+                                                                   "pm.test(\"Expected error code\", () =\u003e pm.expect(pm.response.json().code).to.eql(\"INVALID_INPUT\"));",
+                                                                   "pm.test(\"No access token returned\", () =\u003e pm.expect(pm.response.json()).not.to.have.property(\"accessToken\"));"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "body":  {
+                                                  "raw":  "{",
+                                                  "options":  {
+                                                                  "raw":  {
+                                                                              "language":  "json"
+                                                                          }
+                                                              },
+                                                  "mode":  "raw"
+                                              },
+                                     "method":  "POST",
+                                     "url":  "{{baseUrl}}/api/auth/employees/login",
+                                     "header":  [
+                                                    {
+                                                        "key":  "Content-Type",
+                                                        "value":  "application/json"
+                                                    }
+                                                ]
+                                 },
+                     "name":  "Malformed JSON",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Expected HTTP status\", () =\u003e pm.response.to.have.status(400));",
+                                                                   "pm.test(\"Expected error code\", () =\u003e pm.expect(pm.response.json().code).to.eql(\"INVALID_INPUT\"));",
+                                                                   "pm.test(\"No access token returned\", () =\u003e pm.expect(pm.response.json()).not.to.have.property(\"accessToken\"));"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 },
+                 {
+                     "request":  {
+                                     "method":  "GET",
+                                     "url":  "{{baseUrl}}/oauth2/jwks",
+                                     "header":  [
+
+                                                ]
+                                 },
+                     "name":  "Get public JWKS",
+                     "event":  [
+                                   {
+                                       "script":  {
+                                                      "exec":  [
+                                                                   "pm.test(\"Status is 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                   "const keys = pm.response.json().keys;",
+                                                                   "pm.test(\"JWKS contains public RSA signing key\", () =\u003e {",
+                                                                   "    pm.expect(keys).to.be.an(\"array\").that.is.not.empty;",
+                                                                   "    keys.forEach(key =\u003e {",
+                                                                   "        pm.expect(key.kty).to.eql(\"RSA\");",
+                                                                   "        pm.expect(key.use).to.eql(\"sig\");",
+                                                                   "        [\"kid\", \"n\", \"e\"].forEach(field =\u003e pm.expect(key[field]).to.be.a(\"string\").and.not.empty);",
+                                                                   "        [\"d\", \"p\", \"q\", \"dp\", \"dq\", \"qi\", \"oth\"].forEach(field =\u003e pm.expect(key).not.to.have.property(field));",
+                                                                   "    });",
+                                                                   "});",
+                                                                   "const kid = pm.collectionVariables.get(\"tokenKid\");",
+                                                                   "if (kid) pm.test(\"Public key matches last login token kid\", () =\u003e pm.expect(keys.map(key =\u003e key.kid)).to.include(kid));"
+                                                               ],
+                                                      "type":  "text/javascript"
+                                                  },
+                                       "listen":  "test"
+                                   }
+                               ]
+                 }
+             ]
+}

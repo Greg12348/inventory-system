@@ -1,0 +1,2873 @@
+{
+  "info": {
+    "name": "Inventory OAuth2 PKCE - Employee Security and Cleanup",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Standard Spring OAuth2/OIDC authorization code + S256 PKCE. Four dev users log in through CSRF-protected form, exchange one-use codes, then logout sessions. Run in desktop Postman with cookie jar enabled and redirects disabled per request. No callback listener required: Runner captures Location without following it. Business tests create/cancel/delete only this-run ID and compare full baselines. Cleanup enabled by default, no deadline. Stop/interruption can leave a fixture; retain create response ID for manual cleanup. All tokens are run-local. Old custom JSON login is removed."
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "authUrl",
+      "value": "http://localhost:8085"
+    },
+    {
+      "key": "subUrl",
+      "value": "http://localhost:8081"
+    },
+    {
+      "key": "testPassword",
+      "value": "TestOnly123!"
+    },
+    {
+      "key": "expectedIssuer",
+      "value": "http://localhost:8085"
+    },
+    {
+      "key": "expectedAudience",
+      "value": "submission-service"
+    },
+    {
+      "key": "clientId",
+      "value": "inventory-postman"
+    },
+    {
+      "key": "redirectUri",
+      "value": "http://127.0.0.1:18086/callback"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 OIDC discovery",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/.well-known/openid-configuration",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "const b=pm.response.json();pm.test('Standard OAuth/OIDC endpoints',()=>{pm.expect(b.issuer).to.eql(pm.collectionVariables.get('expectedIssuer'));pm.expect(b.authorization_endpoint).to.be.a('string');pm.expect(b.token_endpoint).to.be.a('string');pm.expect(b.code_challenge_methods_supported).to.include('S256');});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "02 employee1001 - login page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "03 employee1001 - form login",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "employee1001",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "04 employee1001 - authorize with PKCE",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20submission.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "05 employee1001 - exchange code for tokens",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and employee claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.within(898,900);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"1001\");",
+              "  pm.expect(claims.roles).to.eql(['EMPLOYEE']);pm.expect(claims.storeIds).to.eql([1]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.eql(900);",
+              " });",
+              " if(claims.sub!==\"1001\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('employee1Token',body.access_token);pm.variables.set('employee1TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "06 employee1001 - logout page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "07 employee1001 - logout browser session",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "08 employee1002 - login page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "09 employee1002 - form login",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "employee1002",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "10 employee1002 - authorize with PKCE",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20submission.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "11 employee1002 - exchange code for tokens",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and employee claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.within(898,900);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"1002\");",
+              "  pm.expect(claims.roles).to.eql(['EMPLOYEE']);pm.expect(claims.storeIds).to.eql([1]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.eql(900);",
+              " });",
+              " if(claims.sub!==\"1002\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('employee2Token',body.access_token);pm.variables.set('employee2TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "12 employee1002 - logout page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "13 employee1002 - logout browser session",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "14 manager2001 - login page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "15 manager2001 - form login",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "manager2001",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "16 manager2001 - authorize with PKCE",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20submission.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "17 manager2001 - exchange code for tokens",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and employee claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.within(898,900);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"2001\");",
+              "  pm.expect(claims.roles).to.eql(['MANAGER']);pm.expect(claims.storeIds).to.eql([1]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.eql(900);",
+              " });",
+              " if(claims.sub!==\"2001\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('manager1Token',body.access_token);pm.variables.set('manager1TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "18 manager2001 - logout page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "19 manager2001 - logout browser session",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "20 manager2002 - login page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "21 manager2002 - form login",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "manager2002",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "22 manager2002 - authorize with PKCE",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20submission.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "23 manager2002 - exchange code for tokens",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and employee claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.within(898,900);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"2002\");",
+              "  pm.expect(claims.roles).to.eql(['MANAGER']);pm.expect(claims.storeIds).to.eql([2]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.eql(900);",
+              " });",
+              " if(claims.sub!==\"2002\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('manager2Token',body.access_token);pm.variables.set('manager2TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "24 manager2002 - logout page and CSRF",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "25 manager2002 - logout browser session",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "26 Cleanup preflight - STOP if unavailable",
+      "request": {
+        "method": "GET",
+        "url": "{{subUrl}}/api/test-data/adjustment-requests",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\",()=>pm.expect(pm.response.code).to.eql(204));",
+              "if(pm.response.code!==204){console.error('Cleanup unavailable: remove TEST_DATA_CLEANUP_ENABLED=false and restart submission. No test data has been created.');pm.execution.setNextRequest(null);}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "27 Public JWKS contains no private parameters",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{authUrl}}/oauth2/jwks",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const keys=pm.response.json().keys;",
+              "pm.test('Only public keys; keys match all four tokens',()=>{",
+              " pm.expect(keys).to.be.an('array').that.is.not.empty;",
+              " keys.forEach(k=>{pm.expect(k.kty).to.eql('RSA');['d','p','q','dp','dq','qi','oth'].forEach(f=>pm.expect(k).not.to.have.property(f));});",
+              " ['employee1Token','employee2Token','manager1Token','manager2Token'].forEach(n=>pm.expect(keys.map(k=>k.kid)).to.include(pm.variables.get(n+'Kid')));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "28 No token",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.expect(pm.response.code).to.eql(401));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"UNAUTHORIZED\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "29 Malformed token",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{invalidToken}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('invalidToken','not-a-jwt');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.expect(pm.response.code).to.eql(401));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"UNAUTHORIZED\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "30 Tampered signature rejected",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tamperedToken}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const p=pm.variables.get('employee1Token').split('.'); p[2]=(p[2][0]==='A'?'B':'A')+p[2].slice(1); pm.variables.set('tamperedToken',p.join('.'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.expect(pm.response.code).to.eql(401));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"UNAUTHORIZED\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "31 before snapshot history1",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1001)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " pm.variables.set('history1Baseline',JSON.stringify(value));",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/adjustment-requests?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee1Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "32 before snapshot notifications1",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1001)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " pm.variables.set('notifications1Baseline',JSON.stringify(value));",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/notifications?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee1Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "33 before unread count employee 1",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications/unread-count",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "const count=pm.response.json().unreadCount;pm.test('Valid count',()=>pm.expect(count).to.be.at.least(0));pm.variables.set('unread1Baseline',count);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "34 before snapshot history2",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1002)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " pm.variables.set('history2Baseline',JSON.stringify(value));",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/adjustment-requests?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee2Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "35 before snapshot notifications2",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1002)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " pm.variables.set('notifications2Baseline',JSON.stringify(value));",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/notifications?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee2Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "36 before unread count employee 2",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications/unread-count",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "const count=pm.response.json().unreadCount;pm.test('Valid count',()=>pm.expect(count).to.be.at.least(0));pm.variables.set('unread2Baseline',count);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "37 History ignores forged employeeId",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests?employeeId=1002&page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "const data=pm.response.json();const baseline=JSON.parse(pm.variables.get('history1Baseline'));pm.test('Only current employee data',()=>{pm.expect(data.totalElements).to.eql(baseline.totalElements);pm.expect(data.content).to.deep.eql(baseline.content.slice(0,100));data.content.forEach(row=>pm.expect(row.employeeId).to.eql(1001));});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "38 Notifications ignore forged employeeId",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications?employeeId=1002&page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "const data=pm.response.json();const baseline=JSON.parse(pm.variables.get('notifications1Baseline'));pm.test('Only current employee data',()=>{pm.expect(data.totalElements).to.eql(baseline.totalElements);pm.expect(data.content).to.deep.eql(baseline.content.slice(0,100));data.content.forEach(row=>pm.expect(row.employeeId).to.eql(1001));});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "39 Pending filter is limited to own history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests?status=PENDING&page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Own pending only',()=>pm.response.json().content.forEach(row=>{pm.expect(row.employeeId).to.eql(1001);pm.expect(row.status).to.eql('PENDING');}));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "40 Unread filter is limited to own notifications",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications?unreadOnly=true&page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Own unread only',()=>pm.response.json().content.forEach(row=>{pm.expect(row.employeeId).to.eql(1001);pm.expect(row.read).to.eql(false);}));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "41 Unread count ignores forged employeeId",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications/unread-count?employeeId=1002",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Own unread count',()=>pm.expect(pm.response.json().unreadCount).to.eql(pm.variables.get('unread1Baseline')));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "42 Manager 1 cannot access employee history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{manager1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "43 Manager 2 cannot access employee history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{manager2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "44 Employee cannot access manager pending list",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/pending",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "45 Manager cannot access pending list in employee service",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{manager1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/pending",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "46 Foreign store inventory blocked before downstream call",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/stores/999999/products/1/inventory",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "47 Unknown path denied",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/not-an-allowed-route",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "48 Forbidden approve with invalid UUID safety guard",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/not-a-uuid/approve",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "49 Forbidden reject with invalid UUID safety guard",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/not-a-uuid/reject",
+        "description": "State-preserving test: no successful business writes.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"description\": \"test\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.expect(pm.response.code).to.eql(403));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "50 Cleanup invalid UUID never deletes data",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/test-data/adjustment-requests/not-a-uuid",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cleanup disabled or invalid UUID',()=>{pm.expect([400,404]).to.include(pm.response.code);pm.expect(['INVALID_INPUT','TEST_DATA_CLEANUP_UNAVAILABLE']).to.include(pm.response.json().code);});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "51 Invalid submission rejected without writes",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "description": "State-preserving test: no successful business writes.",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.expect(pm.response.code).to.eql(400));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"INVALID_INPUT\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "52 Invalid cancel UUID rejected without writes",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/not-a-uuid/cancel",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.expect(pm.response.code).to.eql(400));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"INVALID_INPUT\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "53 Own details if an existing record is available",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/{{ownRequestId}}",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const rows=JSON.parse(pm.variables.get('history1Baseline')).content;if(!rows.length){console.info('SKIPPED: employee1001 has no existing requests; no seed data created.');pm.execution.skipRequest();}else{pm.variables.set('ownRequestId',rows[0].requestId);}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Own details',()=>pm.expect(pm.response.json().employeeId).to.eql(1001));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "54 Foreign details hidden if another employee record exists",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests/{{foreignRequestId}}",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const rows=JSON.parse(pm.variables.get('history2Baseline')).content;if(!rows.length){console.info('SKIPPED: employee1002 has no existing requests; no seed data created.');pm.execution.skipRequest();}else{pm.variables.set('foreignRequestId',rows[0].requestId);}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.expect(pm.response.code).to.eql(404));",
+              "pm.test(\"Error code\", () => pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_NOT_FOUND\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "55 Create this-run request",
+      "request": {
+        "method": "POST",
+        "url": "{{subUrl}}/api/adjustment-requests",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"storeId\": 1, \"productId\": 1, \"requestType\": \"DAMAGE\", \"quantity\": 1, \"description\": \"{{testDescription}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('testDescription','POSTMAN-TEST-'+pm.variables.replaceIn('{{$guid}}'));pm.variables.unset('createdRequestId');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\",()=>pm.expect(pm.response.code).to.eql(201));",
+              "if(pm.response.code===201){const b=pm.response.json();pm.variables.set('createdRequestId',b.requestId);pm.test('Created PENDING',()=>pm.expect(b.status).to.eql('PENDING'));}else{console.error('Creation failed: no request ID captured.');}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "56 Read newly created own request",
+      "request": {
+        "method": "GET",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "const b=pm.response.json();pm.test('Own fixture fields',()=>{pm.expect(b.employeeId).to.eql(1001);pm.expect(b.description).to.eql(pm.variables.get('testDescription'));pm.expect(b.status).to.eql('PENDING');});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "57 Other employee cannot view this-run request",
+      "request": {
+        "method": "GET",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\",()=>pm.expect(pm.response.code).to.eql(404));",
+              "pm.test(\"Error code\",()=>pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_NOT_FOUND\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "58 Other employee cannot cancel this-run request",
+      "request": {
+        "method": "POST",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}/cancel",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\",()=>pm.expect(pm.response.code).to.eql(404));",
+              "pm.test(\"Error code\",()=>pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_NOT_FOUND\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "59 Other employee cannot delete this-run request",
+      "request": {
+        "method": "DELETE",
+        "url": "{{subUrl}}/api/test-data/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\",()=>pm.expect(pm.response.code).to.eql(404));",
+              "pm.test(\"Error code\",()=>pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_NOT_FOUND\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "60 Foreign attempts left request PENDING",
+      "request": {
+        "method": "GET",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Status unchanged by foreign operations',()=>pm.expect(pm.response.json().status).to.eql('PENDING'));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "61 Owner cancels this-run request",
+      "request": {
+        "method": "POST",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}/cancel",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Cancelled',()=>pm.expect(pm.response.json().status).to.eql('CANCELLED'));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "62 Repeated cancellation returns conflict",
+      "request": {
+        "method": "POST",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}/cancel",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\",()=>pm.expect(pm.response.code).to.eql(409));",
+              "pm.test(\"Error code\",()=>pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_ALREADY_PROCESSED\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "63 Cancelled details retained until cleanup",
+      "request": {
+        "method": "GET",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Cancellation persisted',()=>pm.expect(pm.response.json().status).to.eql('CANCELLED'));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "64 Delete ONLY request created by this run",
+      "request": {
+        "method": "DELETE",
+        "url": "{{subUrl}}/api/test-data/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\",()=>pm.expect(pm.response.code).to.eql(204));",
+              "if(pm.response.code!==204){console.error('Cleanup failed. Retain the create response requestId for manual retry using the owner employee token.');}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "65 Deleted fixture no longer exists",
+      "request": {
+        "method": "GET",
+        "url": "{{subUrl}}/api/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\",()=>pm.expect(pm.response.code).to.eql(404));",
+              "pm.test(\"Error code\",()=>pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_NOT_FOUND\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "66 Repeated fixture delete returns 404",
+      "request": {
+        "method": "DELETE",
+        "url": "{{subUrl}}/api/test-data/adjustment-requests/{{createdRequestId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('createdRequestId')){console.info('SKIPPED: no request created by this run.');pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\",()=>pm.expect(pm.response.code).to.eql(404));",
+              "pm.test(\"Error code\",()=>pm.expect(pm.response.json().code).to.eql(\"SUBMISSION_NOT_FOUND\"));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "67 after snapshot history1",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1001)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " const baseline=pm.variables.get('history1Baseline'); pm.test('State unchanged after tests',()=>{pm.expect(baseline).to.be.a('string');pm.expect(value).to.deep.eql(JSON.parse(baseline));});",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/adjustment-requests?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee1Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "68 after snapshot notifications1",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1001)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " const baseline=pm.variables.get('notifications1Baseline'); pm.test('State unchanged after tests',()=>{pm.expect(baseline).to.be.a('string');pm.expect(value).to.deep.eql(JSON.parse(baseline));});",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/notifications?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee1Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "69 after unread count employee 1",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications/unread-count",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Unread count unchanged',()=>pm.expect(pm.response.json().unreadCount).to.eql(pm.variables.get('unread1Baseline')));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "70 after snapshot history2",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/adjustment-requests?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1002)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " const baseline=pm.variables.get('history2Baseline'); pm.test('State unchanged after tests',()=>{pm.expect(baseline).to.be.a('string');pm.expect(value).to.deep.eql(JSON.parse(baseline));});",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/adjustment-requests?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee2Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "71 after snapshot notifications2",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications?page=0&size=100",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const initial=pm.response.json();",
+              "const all=[];",
+              "let expectedPages=initial.totalPages;",
+              "let expectedTotal=initial.totalElements;",
+              "function fail(message){pm.test('Snapshot read succeeds',()=>{throw new Error(message);});pm.execution.setNextRequest(null);}",
+              "function pageOk(data,page){",
+              " if(!Array.isArray(data.content)||data.page!==page||data.size!==100||data.totalElements!==expectedTotal||data.totalPages!==expectedPages)throw new Error('Pagination changed during snapshot');",
+              " data.content.forEach(row=>{if(row.employeeId!==1002)throw new Error('Foreign employee data returned');});",
+              " all.push(...data.content);",
+              "}",
+              "function finish(){",
+              " pm.test('All rows captured',()=>pm.expect(all.length).to.eql(expectedTotal));",
+              " if(all.length!==expectedTotal){fail('Incomplete snapshot');return;}",
+              " const value={totalElements:expectedTotal,content:all};",
+              " const baseline=pm.variables.get('notifications2Baseline'); pm.test('State unchanged after tests',()=>{pm.expect(baseline).to.be.a('string');pm.expect(value).to.deep.eql(JSON.parse(baseline));});",
+              "}",
+              "function next(page){",
+              " if(page>=expectedPages){finish();return;}",
+              " pm.sendRequest({url:pm.collectionVariables.get('subUrl')+'/api/notifications?page='+page+'&size=100',method:'GET',header:{Authorization:'Bearer '+pm.variables.get('employee2Token')}},(err,res)=>{",
+              "  if(err||res.code!==200){fail('Could not read complete snapshot');return;}",
+              "  try{pageOk(res.json(),page);next(page+1);}catch(e){fail(e.message);}",
+              " });",
+              "}",
+              "if(pm.response.code!==200){fail('Initial snapshot request failed');}",
+              "else {try{pageOk(initial,0);next(1);}catch(e){fail(e.message);}}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "72 after unread count employee 2",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee2Token}}"
+          }
+        ],
+        "url": "{{subUrl}}/api/notifications/unread-count",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "pm.test('Unread count unchanged',()=>pm.expect(pm.response.json().unreadCount).to.eql(pm.variables.get('unread2Baseline')));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    },
+    {
+      "name": "73 Finish and clear run-local credentials",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{authUrl}}/oauth2/jwks",
+        "description": "State-preserving test: no successful business writes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.unset('createdRequestId');pm.variables.unset('testDescription');",
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "['employee1Token','employee2Token','manager1Token','manager2Token',",
+              "'employee1TokenKid','employee2TokenKid','manager1TokenKid','manager2TokenKid',",
+              "'invalidToken','tamperedToken','history1Baseline','history2Baseline',",
+              "'notifications1Baseline','notifications2Baseline','unread1Baseline','unread2Baseline',",
+              "'ownRequestId','foreignRequestId'].forEach(name=>pm.variables.unset(name));",
+              "pm.test('Run-local tokens cleared',()=>pm.expect(pm.variables.get('employee1Token')).to.eql(undefined));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      }
+    }
+  ]
+}

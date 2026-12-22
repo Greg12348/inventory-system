@@ -1,5 +1,7 @@
 package com.libo.inventory.submission.service.impl;
 
+import com.libo.inventory.common.exception.RateLimitExceededException;
+import com.libo.inventory.common.http.HttpRateLimiters;
 import com.libo.inventory.submission.client.InventoryClient;
 import com.libo.inventory.submission.dto.InventoryResponse;
 import com.libo.inventory.submission.exception.InventoryQueryException;
@@ -18,9 +20,19 @@ import static org.mockito.Mockito.*;
 
 /** 只测试真实 Service，模拟 HTTP Client，不启动 Spring 或任何下游服务。 */
 @ExtendWith(MockitoExtension.class)
+@org.junit.jupiter.api.extension.ExtendWith(com.libo.inventory.submission.security.EmployeeSecurityExtension.class)
 class InventoryQueryServiceImplTest {
     @Mock
     private InventoryClient inventoryClient;
+    @Mock
+    private HttpRateLimiters limits;
+
+    @Test
+    void rejectedEmployeeDoesNotCallInventory() {
+        doThrow(new RateLimitExceededException()).when(limits).acquire("inventory-query", "1001");
+        assertThrows(RateLimitExceededException.class, () -> service.getProductById(2L, 7L));
+        verifyNoInteractions(inventoryClient);
+    }
 
     @InjectMocks
     private InventoryQueryServiceImpl service;

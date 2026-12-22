@@ -1,5 +1,6 @@
 package com.libo.inventory.submission.controller;
 
+import com.libo.inventory.common.exception.RateLimitExceededException;
 import com.libo.inventory.submission.dto.InventoryResponse;
 import com.libo.inventory.submission.exception.GlobalExceptionHandler;
 import com.libo.inventory.submission.exception.InventoryQueryException;
@@ -24,11 +25,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** MockMvc API 测试：真实 Controller 和异常处理器，模拟 Service，无需启动服务器。 */
 @ExtendWith(MockitoExtension.class)
+@org.junit.jupiter.api.extension.ExtendWith(com.libo.inventory.submission.security.EmployeeSecurityExtension.class)
 class InventoryQueryControllerTest {
     @Mock
     private InventoryQueryService service;
 
     private MockMvc mockMvc;
+
+    @Test
+    void rateLimitedReturns429() throws Exception {
+        when(service.getProductById(2L, 7L)).thenThrow(new RateLimitExceededException());
+        mockMvc.perform(get("/api/stores/2/products/7/inventory"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"));
+    }
 
     @BeforeEach
     void setUp() {
@@ -87,11 +97,15 @@ class InventoryQueryControllerTest {
             "/api/stores/abc/products/7/inventory",
             "/api/stores/2/products/abc/inventory",
             "/api/stores/9223372036854775808/products/7/inventory",
-            "/api/stores/2/products/9223372036854775808/inventory"
+            "/api/stores/2/products/9223372036854775808/inventory",
+            "/api/stores/0/products/7/inventory",
+            "/api/stores/-1/products/7/inventory",
+            "/api/stores/2/products/0/inventory",
+            "/api/stores/2/products/-1/inventory"
     })
-    @DisplayName("非数字或超出 Long 范围的参数返回 400，不进入 Service")
+    @DisplayName("非数字、超范围、零或负数 ID 返回 400，不进入 Service")
     void getProductById_whenTypeMismatch_returnsBadRequest(String path) throws Exception {
-        // 这类错误发生在 Spring MVC 参数转换阶段，由 Advice 统一处理。
+        // 参数转换和 @Positive 校验都在进入方法体前完成，由 Advice 统一处理。
         mockMvc.perform(get(path))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))

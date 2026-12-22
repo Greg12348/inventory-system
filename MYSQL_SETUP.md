@@ -1,4 +1,4 @@
-# 本地 MySQL
+﻿# 本地 MySQL
 
 MySQL 在 Docker 中运行，inventory-service 在本机运行。先安装并启动 Docker Desktop，使用 Linux containers。
 

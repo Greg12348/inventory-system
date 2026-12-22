@@ -1,0 +1,52 @@
+# Docker Desktop: release jaeger, namespace monitoring, chart jaeger 4.21.0.
+# Local traces are lost when the Jaeger process restarts.
+jaeger:
+  enabled: true
+  # Grafana's Jaeger data source uses the legacy /api/services search API.
+  image:
+    tag: "2.20.0"
+  replicas: 1
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: false
+  httproute:
+    enabled: false
+
+storage:
+  type: memory
+
+# Jaeger v2: the collector and query UI share one in-process store.
+userconfig:
+  service:
+    extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [batch]
+        exporters: [jaeger_storage_exporter]
+  extensions:
+    healthcheckv2:
+      use_v2: true
+      http:
+        endpoint: 0.0.0.0:13133
+    jaeger_storage:
+      backends:
+        local:
+          memory:
+            max_traces: 10000
+    jaeger_query:
+      storage:
+        traces: local
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+  processors:
+    batch: {}
+  exporters:
+    jaeger_storage_exporter:
+      trace_storage: local

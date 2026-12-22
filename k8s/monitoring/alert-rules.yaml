@@ -1,0 +1,54 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: inventory-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: inventory.availability
+      interval: 5s
+      rules:
+        - alert: InventoryServiceDown
+          # A scaled-to-zero Deployment disappears from discovery, so up == 0 alone misses it.
+          expr: |
+            (max by (namespace, job) (up{namespace="inventory",job=~"(auth|submission|approval|inventory|aggregation)-service"}) == 0)
+            or absent(up{namespace="inventory",job="auth-service"})
+            or absent(up{namespace="inventory",job="submission-service"})
+            or absent(up{namespace="inventory",job="approval-service"})
+            or absent(up{namespace="inventory",job="inventory-service"})
+            or absent(up{namespace="inventory",job="aggregation-service"})
+          for: 10s
+          annotations:
+            summary: 'No reachable metrics target for {{ $labels.job }}'
+    - name: inventory.health
+      interval: 15s
+      rules:
+        - alert: InventoryApiHighErrorRate
+          expr: |
+            sum by (job) (rate(http_server_requests_seconds_count{namespace="inventory",uri!~"/actuator.*",status=~"5.."}[5m]))
+            /
+            sum by (job) (rate(http_server_requests_seconds_count{namespace="inventory",uri!~"/actuator.*"}[5m]))
+            > 0.05
+          for: 5m
+          annotations:
+            summary: '{{ $labels.job }} HTTP 5xx ratio above 5%'
+        - alert: InventoryJvmHighHeap
+          expr: |
+            sum by (job, pod) (jvm_memory_used_bytes{namespace="inventory",area="heap"})
+            /
+            sum by (job, pod) (jvm_memory_max_bytes{namespace="inventory",area="heap"} > 0)
+            > 0.90
+          for: 5m
+          annotations:
+            summary: '{{ $labels.pod }} JVM heap above 90%'
+        - alert: InventoryKafkaConsumerLag
+          # Requires Kafka Exporter committed offsets. No data until it is deployed.
+          expr: |
+            sum by (consumergroup, topic) (
+              kafka_consumergroup_lag{consumergroup="adjustment-aggregation-service",topic="inventory.adjustment.approved"} >= 0
+            ) > 1000
+          for: 5m
+          annotations:
+            summary: '{{ $labels.consumergroup }} lag above 1000 on {{ $labels.topic }}'

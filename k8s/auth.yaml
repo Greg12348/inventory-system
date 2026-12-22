@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-config
+  namespace: inventory
+data:
+  SPRING_PROFILES_ACTIVE: dev
+  AUTH_JWT_ISSUER: http://localhost:8085
+  AUTH_DB_URL: "jdbc:mysql://host.docker.internal:3308/auth?sslMode=DISABLED&allowPublicKeyRetrieval=true&preserveInstants=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+  AUTH_SIGNING_KEY_FILE: /etc/auth/signing.jwk
+  SPRING_CONFIG_IMPORT: file:/etc/auth/clients.properties,file:/etc/auth/kafka.properties
+  AUTH_KAFKA_KEYSTORE: /etc/auth/auth.p12
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: inventory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: auth
+          image: inventory/auth-service:dev-1
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: auth-config
+          ports:
+            - {name: http, containerPort: 8085}
+            - {name: kafka-https, containerPort: 8445}
+            - name: management
+              containerPort: 9090
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 36
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: credentials
+              mountPath: /etc/auth
+              readOnly: true
+      volumes:
+        - name: credentials
+          secret:
+            secretName: auth-dev
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: inventory
+spec:
+  selector:
+    app: auth-service
+  ports:
+    - {name: http, port: 8085, targetPort: http}
+    - {name: kafka-https, port: 8445, targetPort: kafka-https}

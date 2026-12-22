@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>com.libo</groupId>
+    <artifactId>inventory-security-reactor</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <modules>
+        <module>common/common-contracts</module>
+        <module>common/common-web</module>
+        <module>common/common-http</module>
+        <module>common/common-exception</module>
+        <module>inventory-service</module>
+        <module>common/common-security</module>
+        <module>common/common-kafka</module>
+        <module>common/common-monitor</module>
+        <module>common/common-storage</module>
+        <module>adjustment-aggregation-service</module>
+        <module>adjustment-approval-service</module>
+        <module>adjustment-submission-service</module>
+    </modules>
+</project>

@@ -17,5 +17,173 @@ services:
       retries: 30
       start_period: 30s
 
+  submission-requests-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: submission
+      MYSQL_USER: submission
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - submission_requests_mysql_data:/var/lib/mysql
+      - ./adjustment-submission-service/sql/init-submissions.sql:/docker-entrypoint-initdb.d/01-submissions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u submission submission -e 'SELECT 1 FROM adjustment_submissions LIMIT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  auth-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: auth
+      MYSQL_USER: auth
+      MYSQL_PASSWORD: ${AUTH_MYSQL_PASSWORD:-${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}}
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - auth_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u auth auth -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  approval-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: approval
+      MYSQL_USER: approval
+      MYSQL_PASSWORD: ${APPROVAL_MYSQL_PASSWORD:-${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}}
+    ports:
+      - "127.0.0.1:3309:3306"
+    volumes:
+      - approval_mysql_data:/var/lib/mysql
+      - ./adjustment-approval-service/sql/init-approval.sql:/docker-entrypoint-initdb.d/01-approval.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u approval approval -e 'SELECT 1 FROM approval_records LIMIT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  aggregation-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: aggregation
+      MYSQL_USER: aggregation
+      MYSQL_PASSWORD: ${AGGREGATION_DB_PASSWORD:-${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}}
+    ports:
+      - "127.0.0.1:3310:3306"
+    volumes:
+      - aggregation_mysql_data:/var/lib/mysql
+      - ./adjustment-aggregation-service/sql/init-aggregation.sql:/docker-entrypoint-initdb.d/01-aggregation.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u aggregation aggregation -e 'SELECT 1 FROM approved_adjustments LIMIT 0; SELECT 1 FROM aggregation_batches LIMIT 0; SELECT 1 FROM kafka_outbox_events LIMIT 0' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    secrets:
+      - redis_config
+    command: ["redis-server", "/run/secrets/redis_config", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction", "--save", "", "--appendonly", "no"]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$(cut -d ' ' -f2 /run/secrets/redis_config) redis-cli ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  kafka:
+    image: apache/kafka:4.4.0
+    env_file:
+      - path: ./.env.kafka/broker/node.env
+        required: false
+    ports:
+      - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:9092"
+    environment:
+      CLUSTER_ID: "QUGqZJlpQmy0RLbP7pTYnQ"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: HOST://0.0.0.0:9092,INTERNAL://0.0.0.0:29092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://127.0.0.1:${KAFKA_HOST_PORT:-9092},INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:SASL_SSL,INTERNAL:SSL,CONTROLLER:SSL
+      KAFKA_SSL_KEYSTORE_TYPE: PKCS12
+      KAFKA_SSL_KEYSTORE_LOCATION: /run/tls/node.p12
+      KAFKA_SSL_TRUSTSTORE_TYPE: PKCS12
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /run/tls/trust.p12
+      KAFKA_SSL_TRUSTSTORE_PASSWORD: changeit
+      KAFKA_LISTENER_NAME_INTERNAL_SSL_CLIENT_AUTH: required
+      KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH: required
+      KAFKA_SASL_ENABLED_MECHANISMS: OAUTHBEARER
+      KAFKA_LISTENER_NAME_HOST_OAUTHBEARER_SASL_JAAS_CONFIG: org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required;
+      KAFKA_LISTENER_NAME_HOST_OAUTHBEARER_SASL_SERVER_CALLBACK_HANDLER_CLASS: org.apache.kafka.common.security.oauthbearer.OAuthBearerValidatorCallbackHandler
+      KAFKA_SASL_OAUTHBEARER_JWKS_ENDPOINT_URL: https://host.docker.internal:${AUTH_KAFKA_PORT:-8445}/oauth2/jwks
+      KAFKA_SASL_OAUTHBEARER_EXPECTED_ISSUER: ${AUTH_JWT_ISSUER:-http://localhost:8085}
+      KAFKA_SASL_OAUTHBEARER_EXPECTED_AUDIENCE: kafka
+      KAFKA_SASL_OAUTHBEARER_SUB_CLAIM_NAME: sub
+      KAFKA_LISTENER_NAME_HOST_OAUTHBEARER_CONNECTIONS_MAX_REAUTH_MS: "900000"
+      KAFKA_OPTS: >-
+        -Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://host.docker.internal:${AUTH_KAFKA_PORT:-8445}/oauth2/jwks
+        -Djavax.net.ssl.trustStore=/run/tls/trust.p12
+        -Djavax.net.ssl.trustStoreType=PKCS12
+        -Djavax.net.ssl.trustStorePassword=changeit
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_SUPER_USERS: User:CN=kafka;User:CN=kafka-admin
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@127.0.0.1:9093"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+      - ./.env.kafka/broker:/run/tls:ro
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:29092", "--command-config", "/run/tls/admin.properties", "--list"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
+
+  kafka-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    volumes:
+      - ./.env.kafka/broker/admin.properties:/run/tls/admin.properties:ro
+      - ./.env.kafka/broker/admin.p12:/run/tls/admin.p12:ro
+      - ./.env.kafka/broker/trust.p12:/run/tls/trust.p12:ro
+      - ./kafka/init.sh:/run/init.sh:ro
+    entrypoint: ["/bin/bash", "/run/init.sh"]
+
+secrets:
+  redis_config:
+    file: ./.env.redis
+
 volumes:
   inventory_mysql_data:
+  submission_requests_mysql_data:
+  auth_mysql_data:
+  approval_mysql_data:
+  aggregation_mysql_data:
+  kafka_data:

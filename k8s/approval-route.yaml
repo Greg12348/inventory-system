@@ -1,0 +1,57 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: approval-route
+  namespace: inventory
+spec:
+  parentRefs:
+    - name: inventory-gateway
+      sectionName: http
+  rules:
+    - matches:
+        - method: GET
+          path:
+            type: Exact
+            value: '/api/approvals/pending'
+        - method: GET
+          path:
+            type: RegularExpression
+            value: '/api/approvals/[0-9a-fA-F-]{36}'
+        - method: GET
+          path:
+            type: RegularExpression
+            value: '/api/approvals/operations/[0-9a-fA-F-]{36}'
+        - method: POST
+          path:
+            type: Exact
+            value: '/api/approvals/operations/resume'
+        - method: POST
+          path:
+            type: RegularExpression
+            value: '/api/approvals/[0-9a-fA-F-]{36}/approve'
+        - method: POST
+          path:
+            type: RegularExpression
+            value: '/api/approvals/[0-9a-fA-F-]{36}/deny'
+      backendRefs:
+        - name: approval-service
+          port: 8082
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: approval-jwt
+  namespace: inventory
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: approval-route
+  jwt:
+    providers:
+      - name: approval-tokens
+        issuer: http://localhost:8085
+        audiences:
+          - approval-service
+        remoteJWKS:
+          uri: http://auth-service.inventory.svc.cluster.local:8085/oauth2/jwks

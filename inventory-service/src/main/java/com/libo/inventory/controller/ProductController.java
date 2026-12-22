@@ -2,7 +2,7 @@ package com.libo.inventory.controller;
 
 import com.libo.inventory.dto.StoreProductResponse;
 import com.libo.inventory.exception.InventoryNotFoundException;
-import com.libo.inventory.exception.InvalidInputException;
+import jakarta.validation.constraints.Positive;
 import com.libo.inventory.service.ProductService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -20,12 +20,8 @@ public class ProductController {
 
     @GetMapping("/{productId}")
     public ResponseEntity<StoreProductResponse> getProductById(
-            @PathVariable("storeId") Long storeId,
-            @PathVariable("productId") Long productId) {
-        // 能转换为 Long 的零和负数仍属于非法输入，不应进入数据库查询。
-        if (storeId <= 0 || productId <= 0) {
-            throw new InvalidInputException("storeId 和 productId 必须是大于 0 的整数");
-        }
+            @PathVariable("storeId") @Positive(message = "storeId 必须大于 0") Long storeId,
+            @PathVariable("productId") @Positive(message = "productId 必须大于 0") Long productId) {
         StoreProductResponse response = productService.getProductById(storeId, productId)
                 .orElseThrow(() -> new InventoryNotFoundException(storeId, productId));
         return ResponseEntity.ok(response);

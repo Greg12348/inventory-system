@@ -1,0 +1,97 @@
+{
+  "info": {
+    "name": "Inventory OAuth2 Interactive Helper",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Optional: folder Authorization -> Get New Access Token -> login with a test user -> Use Token. For automated regression import the PKCE security Collection instead."
+  },
+  "variable": [
+    {
+      "key": "authUrl",
+      "value": "http://localhost:8085"
+    },
+    {
+      "key": "subUrl",
+      "value": "http://localhost:8081"
+    },
+    {
+      "key": "testPassword",
+      "value": "TestOnly123!"
+    },
+    {
+      "key": "expectedIssuer",
+      "value": "http://localhost:8085"
+    },
+    {
+      "key": "expectedAudience",
+      "value": "submission-service"
+    },
+    {
+      "key": "clientId",
+      "value": "inventory-postman"
+    },
+    {
+      "key": "redirectUri",
+      "value": "http://127.0.0.1:18086/callback"
+    }
+  ],
+  "item": [
+    {
+      "name": "Interactive OAuth helper - optional, do not add to full Runner",
+      "auth": {
+        "type": "oauth2",
+        "oauth2": [
+          {
+            "key": "grant_type",
+            "value": "authorization_code_with_pkce",
+            "type": "string"
+          },
+          {
+            "key": "authUrl",
+            "value": "{{authUrl}}/oauth2/authorize",
+            "type": "string"
+          },
+          {
+            "key": "accessTokenUrl",
+            "value": "{{authUrl}}/oauth2/token",
+            "type": "string"
+          },
+          {
+            "key": "clientId",
+            "value": "{{clientId}}",
+            "type": "string"
+          },
+          {
+            "key": "redirect_uri",
+            "value": "https://oauth.pstmn.io/v1/callback",
+            "type": "string"
+          },
+          {
+            "key": "scope",
+            "value": "openid profile submission.access",
+            "type": "string"
+          },
+          {
+            "key": "challengeAlgorithm",
+            "value": "S256",
+            "type": "string"
+          },
+          {
+            "key": "client_authentication",
+            "value": "body",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Employee history using manually acquired OAuth token",
+          "request": {
+            "method": "GET",
+            "url": "{{subUrl}}/api/adjustment-requests",
+            "header": []
+          }
+        }
+      ]
+    }
+  ]
+}

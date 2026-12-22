@@ -1,0 +1,133 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: approval-config
+  namespace: inventory
+data:
+  APPROVAL_DB_URL: "jdbc:mysql://host.docker.internal:3309/approval?sslMode=DISABLED&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+  AUTH_JWT_ISSUER: http://localhost:8085
+  AUTH_JWKS_URI: http://auth-service:8085/oauth2/jwks
+  AUTH_TOKEN_URI: http://auth-service:8085/oauth2/token
+  SUBMISSION_SERVICE_BASE_URL: http://submission-service:8081
+  KAFKA_BOOTSTRAP_SERVERS: "127.0.0.1:9092"
+  KAFKA_OAUTH_URL: https://localhost:8445/oauth2/token
+  KAFKA_TRUSTSTORE: /etc/approval/trust.p12
+  APPROVAL_KAFKA_OUTBOX_ENABLED: "true"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: approval-service
+  namespace: inventory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: approval-service
+  template:
+    metadata:
+      labels:
+        app: approval-service
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 10001
+      initContainers:
+        # Native sidecar stays up until the application has stopped.
+        - name: kafka-relay
+          restartPolicy: Always
+          image: haproxy:3.2-alpine
+          imagePullPolicy: Never
+          securityContext:
+            runAsUser: 10001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: relay-config
+              mountPath: /usr/local/etc/haproxy
+              readOnly: true
+      containers:
+        - name: approval
+          image: inventory/approval-service:dev-1
+          imagePullPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: approval-config
+          env:
+            - name: APPROVAL_MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: approval-dev
+                  key: MYSQL_PASSWORD
+            - name: APPROVAL_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: approval-dev
+                  key: APPROVAL_CLIENT_SECRET
+            - name: KAFKA_OAUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: approval-dev
+                  key: kafka.oauth.secret
+          ports:
+            - name: http
+              containerPort: 8082
+            - name: management
+              containerPort: 9090
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 36
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: truststore
+              mountPath: /etc/approval
+              readOnly: true
+      volumes:
+        - name: relay-config
+          configMap:
+            name: kafka-relay
+        - name: truststore
+          secret:
+            secretName: approval-dev
+            defaultMode: 0440
+            items:
+              - key: trust.p12
+                path: trust.p12
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: approval-service
+  namespace: inventory
+spec:
+  type: ClusterIP
+  selector:
+    app: approval-service
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http

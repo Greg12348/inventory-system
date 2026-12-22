@@ -1,0 +1,1223 @@
+{
+  "info": {
+    "name": "Inventory - Manager OAuth2 PKCE",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run all requests in order with cookies enabled. Auth dev on 8085 and Approval on 8082. Uses local test users only."
+  },
+  "variable": [
+    {
+      "key": "authUrl",
+      "value": "http://localhost:8085"
+    },
+    {
+      "key": "testPassword",
+      "value": "TestOnly123!"
+    },
+    {
+      "key": "expectedIssuer",
+      "value": "http://localhost:8085"
+    },
+    {
+      "key": "expectedAudience",
+      "value": "approval-service"
+    },
+    {
+      "key": "clientId",
+      "value": "inventory-postman"
+    },
+    {
+      "key": "redirectUri",
+      "value": "http://127.0.0.1:18086/callback"
+    },
+    {
+      "key": "approvalUrl",
+      "value": "http://localhost:8082"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Anonymous denied",
+      "request": {
+        "method": "GET",
+        "url": "{{approvalUrl}}/api/approvals/pending",
+        "header": []
+      },
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\",()=>pm.expect(pm.response.code).to.eql(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 manager2001 - login page and CSRF [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "03 manager2001 - form login [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "manager2001",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "04 manager2001 - authorize with PKCE [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20approval.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "05 manager2001 - exchange code for tokens [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and identity claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.above(0);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"2001\");",
+              "  pm.expect(claims.roles).to.eql(['MANAGER']);pm.expect(claims.storeIds).to.eql([1]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.be.above(0);",
+              " });",
+              " if(claims.sub!==\"2001\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('manager1Token',body.access_token);pm.variables.set('manager1TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "06 manager2001 - logout page and CSRF [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "07 manager2001 - logout browser session [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "08 Manager 2001 allowed",
+      "request": {
+        "method": "GET",
+        "url": "{{approvalUrl}}/api/approvals/pending",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{manager1Token}}"
+          }
+        ]
+      },
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "pm.test(\"Manager identity and pending list\",()=>{const body=pm.response.json();pm.expect(body.principalName).to.eql(\"2001\");pm.expect(body.items).to.be.an(\"array\");});",
+              "pm.variables.unset('manager1Token');pm.variables.unset('manager1TokenKid');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 manager2002 - login page and CSRF [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "10 manager2002 - form login [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "manager2002",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "11 manager2002 - authorize with PKCE [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20approval.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "12 manager2002 - exchange code for tokens [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and identity claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.above(0);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"2002\");",
+              "  pm.expect(claims.roles).to.eql(['MANAGER']);pm.expect(claims.storeIds).to.eql([2]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.be.above(0);",
+              " });",
+              " if(claims.sub!==\"2002\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('manager2Token',body.access_token);pm.variables.set('manager2TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "13 manager2002 - logout page and CSRF [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "14 manager2002 - logout browser session [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "15 Manager 2002 allowed",
+      "request": {
+        "method": "GET",
+        "url": "{{approvalUrl}}/api/approvals/pending",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{manager2Token}}"
+          }
+        ]
+      },
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "pm.test(\"Manager identity and pending list\",()=>{const body=pm.response.json();pm.expect(body.principalName).to.eql(\"2002\");pm.expect(body.items).to.be.an(\"array\");});",
+              "pm.variables.unset('manager2Token');pm.variables.unset('manager2TokenKid');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 employee1001 - login page and CSRF [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "17 employee1001 - form login [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "employee1001",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "18 employee1001 - authorize with PKCE [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20approval.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "19 employee1001 - exchange code for tokens [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and identity claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.above(0);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"1001\");",
+              "  pm.expect(claims.roles).to.eql(['EMPLOYEE']);pm.expect(claims.storeIds).to.eql([1]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include(pm.collectionVariables.get('expectedAudience'));",
+              "  pm.expect(claims.exp-claims.iat).to.be.above(0);",
+              " });",
+              " if(claims.sub!==\"1001\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('employee1Token',body.access_token);pm.variables.set('employee1TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "20 employee1001 - logout page and CSRF [approval.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "21 employee1001 - logout browser session [approval.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "22 Employee denied",
+      "request": {
+        "method": "GET",
+        "url": "{{approvalUrl}}/api/approvals/pending",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employee1Token}}"
+          }
+        ]
+      },
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\",()=>pm.expect(pm.response.code).to.eql(403));",
+              "pm.variables.unset('employee1Token');pm.variables.unset('employee1TokenKid');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 manager2001 - login page and CSRF [submission.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/login",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "24 manager2001 - form login [submission.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/login",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "manager2001",
+              "type": "text"
+            },
+            {
+              "key": "password",
+              "value": "{{testPassword}}",
+              "type": "text"
+            },
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "const location=pm.response.headers.get('Location')||'';pm.test('Credentials accepted',()=>pm.expect(location).not.to.include('error'));if(pm.response.code!==302||location.includes('error'))pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "25 manager2001 - authorize with PKCE [submission.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/oauth2/authorize?response_type=code&client_id={{clientId}}&redirect_uri={{redirectUri}}&scope=openid%20profile%20submission.access&state={{oauthState}}&code_challenge={{codeChallenge}}&code_challenge_method=S256",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "text/html"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const verifier=pm.variables.replaceIn('{{$guid}}{{$guid}}').replace(/-/g,'');",
+              "const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));",
+              "const challenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');",
+              "pm.variables.set('codeVerifier',verifier);pm.variables.set('codeChallenge',challenge);",
+              "pm.variables.set('oauthState',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "",
+              "const location=pm.response.headers.get('Location')||'';",
+              "const url=require('url').parse(location,true);",
+              "pm.test('Registered callback and matching state',()=>{",
+              " pm.expect(location.split('?')[0]).to.eql(pm.collectionVariables.get('redirectUri'));",
+              " pm.expect(url.query.state).to.eql(pm.variables.get('oauthState'));",
+              " pm.expect(url.query.code).to.be.a('string').and.not.empty;",
+              " pm.expect(url.query.error).to.eql(undefined);",
+              "});",
+              "if(!url.query.code||url.query.state!==pm.variables.get('oauthState'))pm.execution.setNextRequest(null);",
+              "else pm.variables.set('authorizationCode',url.query.code);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "26 manager2001 - exchange code for tokens [submission.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/oauth2/token",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{clientId}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{authorizationCode}}",
+              "type": "text"
+            },
+            {
+              "key": "code_verifier",
+              "value": "{{codeVerifier}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "if(pm.response.code!==200){pm.execution.setNextRequest(null);}",
+              "else {",
+              " const body=pm.response.json();",
+              " const parts=body.access_token.split('.');",
+              " function decode(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(atob(s));}",
+              " const claims=decode(parts[1]),header=decode(parts[0]);",
+              " const audience=Array.isArray(claims.aud)?claims.aud:[claims.aud];",
+              " pm.test('OAuth access token and identity claims',()=>{",
+              "  pm.expect(body.token_type.toLowerCase()).to.eql('bearer');",
+              "  pm.expect(body.expires_in).to.be.above(0);",
+              "  pm.expect(body.id_token).to.be.a('string');",
+              "  pm.expect(claims.sub).to.eql(\"2001\");",
+              "  pm.expect(claims.roles).to.eql(['MANAGER']);pm.expect(claims.storeIds).to.eql([1]);",
+              "  pm.expect(claims.iss).to.eql(pm.collectionVariables.get('expectedIssuer'));",
+              "  pm.expect(audience).to.include('submission-service');",
+              "  pm.expect(claims.exp-claims.iat).to.be.above(0);",
+              " });",
+              " if(claims.sub!==\"2001\"){pm.execution.setNextRequest(null);}",
+              " else {pm.variables.set('manager1Token',body.access_token);pm.variables.set('manager1TokenKid',header.kid);}",
+              "}"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "27 manager2001 - logout page and CSRF [submission.access]",
+      "request": {
+        "method": "GET",
+        "url": "{{authUrl}}/logout",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\",()=>pm.expect(pm.response.code).to.eql(200));",
+              "",
+              "const inputs=pm.response.text().match(/<input\\b[^>]*>/g)||[];",
+              "const input=inputs.find(value=>/name=[\"']_csrf[\"']/.test(value));",
+              "const match=input&&input.match(/value=[\"']([^\"']+)[\"']/);",
+              "if(!match){pm.test('CSRF token exists',()=>{throw new Error('No CSRF token; use the updated auth server.');});pm.execution.setNextRequest(null);}",
+              "else pm.variables.set('csrf',match[1]);"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "28 manager2001 - logout browser session [submission.access]",
+      "request": {
+        "method": "POST",
+        "url": "{{authUrl}}/logout",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "_csrf",
+              "value": "{{csrf}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 302\",()=>pm.expect(pm.response.code).to.eql(302));",
+              "pm.test('Logout complete',()=>pm.expect(pm.response.headers.get('Location')).to.include('/login?logout'));['csrf','authorizationCode','codeVerifier','codeChallenge','oauthState'].forEach(k=>pm.variables.unset(k));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "followRedirects": false,
+        "disableCookies": false
+      }
+    },
+    {
+      "name": "29 Submission token denied",
+      "request": {
+        "method": "GET",
+        "url": "{{approvalUrl}}/api/approvals/pending",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{manager1Token}}"
+          }
+        ]
+      },
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\",()=>pm.expect(pm.response.code).to.eql(401));",
+              "pm.variables.unset('manager1Token');pm.variables.unset('manager1TokenKid');"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

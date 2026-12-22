@@ -1,0 +1,21 @@
+{
+  "eventId" : "d13b730b-9c41-47a4-837b-1154d04ad122",
+  "eventType" : "ADJUSTMENT_APPROVED",
+  "eventVersion" : 1,
+  "occurredAt" : "2026-12-12T10:00:45.123456Z",
+  "data" : {
+    "requestId" : "11111111-2222-3333-4444-555555555555",
+    "operationId" : "f522217a-6ac9-41d9-a80d-89818ffcb660",
+    "employeeId" : 1001,
+    "managerId" : 2001,
+    "storeId" : 1,
+    "productId" : 101,
+    "requestType" : "DAMAGE",
+    "quantity" : 5,
+    "description" : "包装破损",
+    "status" : "APPROVED",
+    "approvalVersion" : 0,
+    "submittedAt" : "2026-12-12T10:00:00Z",
+    "decidedAt" : "2026-12-12T10:00:45.123456Z"
+  }
+}
