@@ -108,7 +108,7 @@ class ProductControllerTest {
     })
     @DisplayName("非数字、超范围、零或负数 ID 返回统一 400，且不调用 Service")
     void getProductById_whenIdIsInvalid_returnsBadRequest(String path) throws Exception {
-        // 覆盖 Spring 参数转换异常与 Controller 主动输入校验两条错误路径。
+        // 覆盖 Spring 参数转换异常与 @Positive 声明式参数校验两条错误路径。
         mockMvc.perform(get(path))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))

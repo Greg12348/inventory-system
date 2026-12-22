@@ -1,0 +1,18 @@
+﻿模拟 auth 的 Postman 测试
+
+1. 在项目根目录启动：
+   mvn -f auth-service/pom.xml spring-boot:run "-Dspring-boot.run.profiles=dev"
+2. Postman -> Import -> 选择 inventory-auth.postman_collection.json。
+3. 使用 Collection Runner 按默认顺序执行全部10个请求；也可逐条 Send。
+4. Collection Variables 中可以修改 baseUrl；expectedIssuer 必须与 auth 的 issuer 配置一致。
+
+URL：
+POST http://localhost:8085/api/auth/employees/login
+GET  http://localhost:8085/oauth2/jwks
+
+脚本已内置于每个请求的 Scripts/Post-response 中。
+覆盖四账号登录、错误密码、未知账号、空密码、缺少账号、错误JSON和公钥发布。
+最后一次成功登录的Token保存到集合变量 accessToken，后续可用 Bearer {{accessToken}}。
+JWT内容检查及kid匹配不等于密码学验签。当前其他业务服务尚未接入Token校验。
+auth重启后请重新登录再获取公钥，避免旧Token的kid不匹配。
+导出或分享集合前请清空 accessToken，不要分享真实登录凭证。

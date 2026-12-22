@@ -1,0 +1,23 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: auth-route
+  namespace: inventory
+spec:
+  parentRefs:
+    - name: inventory-gateway
+      sectionName: auth-http
+  hostnames:
+    - localhost
+  rules:
+    - matches:
+        - path: {type: Exact, value: /login}
+        - path: {type: Exact, value: /logout}
+        - path: {type: Exact, value: /oauth2/authorize}
+        - path: {type: Exact, value: /oauth2/token}
+        - path: {type: Exact, value: /oauth2/jwks}
+        - path: {type: Exact, value: /.well-known/openid-configuration}
+        - path: {type: Exact, value: /.well-known/oauth-authorization-server}
+      backendRefs:
+        - name: auth-service
+          port: 8085

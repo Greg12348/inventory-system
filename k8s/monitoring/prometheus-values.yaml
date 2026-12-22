@@ -1,0 +1,108 @@
+# Docker Desktop, kube-prometheus-stack 96.3.0, release "monitoring".
+# PodMonitor resources must carry the label release: monitoring.
+defaultRules:
+  create: false
+alertmanager:
+  enabled: true
+  service:
+    type: ClusterIP
+  config:
+    inhibit_rules: []
+    route:
+      receiver: ui-only
+      routes: []
+    receivers:
+      - name: ui-only
+grafana:
+  enabled: true
+  defaultDashboardsEnabled: false
+  service:
+    type: ClusterIP
+  deploymentStrategy:
+    type: Recreate
+  persistence:
+    enabled: true
+    storageClassName: standard
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+  grafana.ini:
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+    dashboards:
+      default_home_dashboard_path: /var/lib/grafana/dashboards/default/inventory.json
+  sidecar:
+    dashboards:
+      enabled: false
+    datasources:
+      enabled: false
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090
+          isDefault: true
+          jsonData:
+            timeInterval: 15s
+        - name: Jaeger
+          uid: jaeger
+          type: jaeger
+          access: proxy
+          url: http://jaeger.monitoring.svc.cluster.local:16686
+          isDefault: false
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: default
+          type: file
+          disableDeletion: true
+          updateIntervalSeconds: 30
+          options:
+            path: /var/lib/grafana/dashboards/default
+  dashboardsConfigMaps:
+    default: inventory-grafana-dashboard
+nodeExporter:
+  enabled: false
+kubeStateMetrics:
+  enabled: false
+kubernetesServiceMonitors:
+  enabled: false
+
+prometheusOperator:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+prometheus:
+  enabled: true
+  service:
+    type: ClusterIP
+  prometheusSpec:
+    replicas: 1
+    scrapeInterval: 15s
+    retention: 7d
+    retentionSize: 4GB
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: standard
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 5Gi

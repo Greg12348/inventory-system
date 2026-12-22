@@ -4,6 +4,10 @@
 
 ## 当前有效状态
 
+- 移除未使用的 InvalidInputException 及其处理方法。非法 ID 由 Spring MVC 参数转换和声明式校验处理，仍返回 400 / INVALID_INPUT。
+
+- 2026-11-10：查询API改为路径参数@Positive声明式校验，移除Controller中的手写if；添加validation starter，GlobalExceptionHandler处理HandlerMethodValidationException，返回400/INVALID_INPUT并附errors字段。原类型转换错误处理保留。代码及测试test-compile成功，未执行测试。
+
 - Java 21、Spring Boot 4.1.2、Maven，包名 com.libo.inventory，端口8084。
 - 已创建 controller、service/impl、repository、entity、dto、exception、config；Service 接口和实现分开，实体使用 Lombok。
 - 数据访问为 Spring Data JPA；InventoryRepository 通过方法名按门店和商品查询，EntityGraph 加载 Product，Service 转为 StoreProductResponse。
